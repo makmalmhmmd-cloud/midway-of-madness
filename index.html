@@ -52,6 +52,10 @@ input::placeholder{color:#8190a6}
 .slots{display:grid;grid-template-columns:repeat(6,minmax(0,1fr)) minmax(0,.8fr);gap:8px;padding:0 12px 12px}
 .slot{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:96px;padding:8px 6px;border:1px solid var(--line);border-radius:8px;background:var(--bg);text-align:center;min-width:0}
 .slot:hover{border-color:var(--gold)}
+.slot[data-act=slot]{cursor:grab;user-select:none;-webkit-user-select:none}
+.slot.drag{cursor:grabbing;position:relative;z-index:15;pointer-events:none;border-color:var(--gold);box-shadow:0 10px 26px rgba(0,0,0,.6)}
+.slot.over{border-color:var(--goldl);border-style:dashed;background:var(--raise)}
+body.dragging{cursor:grabbing}
 .slot.empty{border-style:dashed;color:var(--mute)}
 .slot.done{background:var(--emd);border-color:var(--em)}
 .slot b{font-size:12.5px;line-height:1.2;overflow-wrap:anywhere}
@@ -275,6 +279,7 @@ function face(h,c){return pic('heroes/'+h+'.png',H[h].n,c)}
 document.addEventListener('error',function(e){var t=e.target;if(t.tagName!=='IMG'||!t.dataset.p)return;
   if(!t.dataset.r){t.dataset.r=1;t.src=CDN[1]+PATH+t.dataset.p}else t.remove()},true);
 document.addEventListener('load',function(e){if(e.target.tagName==='IMG')e.target.classList.add('ok')},true);
+document.addEventListener('dragstart',function(e){if(e.target.closest&&e.target.closest('.slot'))e.preventDefault()});
 function put(el,html){ // keep keyboard focus across re-renders
   var a=document.activeElement,k=a&&el.contains(a)&&a.dataset?a.dataset.f:null;el.innerHTML=html;
   if(k){var n=el.querySelector('[data-f="'+k+'"]');if(n)n.focus({preventScroll:true})}
@@ -410,13 +415,13 @@ function tipEl(t){
   return e&&!e.closest('#itlist')&&!e.closest('.ac h3')?e:null; // those already show the description
 }
 function showTip(e){
-  if(e===ttFor)return;hideTip();
+  if(e===ttFor||drag&&drag.on)return;hideTip();
   var slot=e.dataset.act==='slot',sl=slot?run().slots[+e.dataset.v]:null,id=slot?sl&&sl.id:e.dataset.v;if(!id||!I[id])return;
   var x=I[id],b=S.tab!=='antiques'&&owned(S.hero)[id]?buildsInto(S.hero,id):[];
   var body=x.d?'<p>'+esc(x.d)+'</p>':'';
   if(!x.d&&b.length)body='<p>A part. For '+esc(H[S.hero].n)+' it goes into '+esc(b.map(function(y){return I[y].n}).join(', '))+'.</p>';
   if(!body)body='<p>A part used to build bigger items.</p>';
-  tt.innerHTML='<b class="'+(x.a?'ant':'')+'">'+esc(x.n)+'</b> '+g(x.c)+body+(slot?'<p class="sm mute">Click for the recipe or to remove it.</p>':'');
+  tt.innerHTML='<b class="'+(x.a?'ant':'')+'">'+esc(x.n)+'</b> '+g(x.c)+body+(slot?'<p class="sm mute">Click for the recipe or to remove it.'+(+e.dataset.v<6?' Drag to move it.':'')+'</p>':'');
   tt.hidden=false;ttFor=e;e.setAttribute('aria-describedby','tt');
   var q=e.getBoundingClientRect(),w=tt.offsetWidth,h=tt.offsetHeight;
   var top=q.bottom+8+h>innerHeight-8?q.top-h-8:q.bottom+8;
@@ -428,6 +433,30 @@ document.addEventListener('click',hideTip,true);
 document.addEventListener('scroll',hideTip,true);
 document.addEventListener('keydown',function(e){if(e.key==='Escape')hideTip()});
 document.documentElement.addEventListener('pointerleave',hideTip);
+
+/* ---------- drag slots to reorder ---------- */
+var drag=null,noClick=false; // a press only becomes a drag after 6px, so clicks still open the item
+function slotEls(){return $('slots').children}
+function swap(a,b){var l=run().slots,t=l[a];l[a]=l[b];l[b]=t;rHead();rCheck();save()}
+function endDrag(){if(!drag)return;drag.el.classList.remove('drag');drag.el.style.transform='';document.body.classList.remove('dragging');
+  if(drag.to!==null&&slotEls()[drag.to])slotEls()[drag.to].classList.remove('over');drag=null}
+document.addEventListener('pointerdown',function(e){
+  noClick=false;var el=e.button===0&&e.pointerType!=='touch'&&e.target.closest('.slot[data-act=slot]');
+  if(el&&+el.dataset.v<6)drag={el:el,from:+el.dataset.v,x:e.clientX,y:e.clientY,on:false,to:null}});
+document.addEventListener('pointermove',function(e){
+  if(!drag)return;if(!(e.buttons&1)){endDrag();return}
+  var dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+  if(!drag.on){if(Math.abs(dx)+Math.abs(dy)<6)return;drag.on=true;hideTip();drag.el.classList.add('drag');document.body.classList.add('dragging')}
+  drag.el.style.transform='translate('+dx+'px,'+dy+'px)';
+  var u=document.elementFromPoint(e.clientX,e.clientY),t=u&&u.closest('#slots .slot'),i=t?[].indexOf.call(slotEls(),t):-1,n=i>=0&&i<6&&i!==drag.from?i:null;
+  if(n!==drag.to){if(drag.to!==null)slotEls()[drag.to].classList.remove('over');if(n!==null)slotEls()[n].classList.add('over');drag.to=n}});
+document.addEventListener('pointerup',function(){if(!drag)return;var d=drag;endDrag();if(d.on){noClick=true;setTimeout(function(){noClick=false},0);if(d.to!==null)swap(d.from,d.to)}});
+document.addEventListener('pointercancel',endDrag);
+document.addEventListener('click',function(e){if(noClick){noClick=false;e.stopPropagation();e.preventDefault()}},true);
+document.addEventListener('keydown',function(e){ // Escape cancels a drag; Alt + arrows move the focused slot
+  if(e.key==='Escape'&&drag){noClick=drag.on;endDrag()}
+  var el=e.altKey&&(e.key==='ArrowLeft'||e.key==='ArrowRight')&&e.target.closest&&e.target.closest('.slot[data-act=slot]');if(!el)return;
+  var a=+el.dataset.v,b=a+(e.key==='ArrowLeft'?-1:1);if(a>5||b<0||b>5)return;e.preventDefault();swap(a,b);slotEls()[b].focus()});
 
 /* ---------- actions ---------- */
 function render(){
